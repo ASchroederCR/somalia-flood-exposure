@@ -1,6 +1,6 @@
 """Derived flood zone, for days when FloodHub publishes no significant event polygon.
 
-FloodHub gauge IDs are HydroBASINS level-12 sub-basin IDs (hybas_<HYBAS_ID>). For every gauge forecast
+FloodHub gauge IDs are HydroBASINS level-12 sub-basin IDs (hybas_<HYBAS_ID> or subhybas_<HYBAS_ID>). For every gauge forecast
 SEVERE or EXTREME we take its sub-basin plus the sub-basins downstream of it (following NEXT_DOWN until
 the next gauged sub-basin, which has its own forecast), then keep only the cells that the JRC / GloFAS
 global river flood hazard map floods at a return period matching the severity:
@@ -65,16 +65,24 @@ def danger_levels(fc):
     return {k: v["th"][1] for k, v in fc.items() if v.get("th") and v["th"][1] is not None}
 
 
+def hybas_id(gauge_id):
+    """HydroBASINS ID from a FloodHub gauge ID: hybas_<ID>, or subhybas_<ID> (first seen 2026-12-24)."""
+    prefix, _, n = gauge_id.rpartition("_")
+    if prefix not in ("hybas", "subhybas"):
+        raise ValueError(f"unexpected FloodHub gauge ID: {gauge_id}")
+    return int(n)
+
+
 def skipped(gauges, basins, danger):
     """Flagged gauges on small inland-draining channels, where the JRC map is unreliable."""
     endo = basins.ENDO.to_dict()
     return {g for g, s in zip(gauges.gauge_id, gauges.severity) if s in ("SEVERE", "EXTREME")
-            and endo.get(int(g[6:]), 0) >= 1 and danger.get(g, np.inf) < MIN_ENDO_DANGER}
+            and endo.get(hybas_id(g), 0) >= 1 and danger.get(g, np.inf) < MIN_ENDO_DANGER}
 
 
 def zone_basins(gauges, basins, skip=()):
     """{HYBAS_ID: severity} for flagged gauge sub-basins and their downstream reaches (max severity wins)."""
-    gid = gauges.gauge_id.str.replace("hybas_", "", regex=False).astype("int64")
+    gid = gauges.gauge_id.map(hybas_id).astype("int64")
     sev = gauges.severity.map({"SEVERE": 2, "EXTREME": 3}).fillna(0).astype(int).values
     gauged = set(gid)
     nxt = basins.NEXT_DOWN.to_dict()
